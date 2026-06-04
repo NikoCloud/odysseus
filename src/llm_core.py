@@ -159,6 +159,24 @@ ANTHROPIC_MODELS = [
 ]
 
 
+# ── Frank patch 1: llama.cpp detection ───────────────────────────────────────
+def _is_llamacpp_url(url: str) -> bool:
+    """Return True for local llama-server endpoints (non-Ollama local hosts).
+
+    Used to gate llama.cpp-specific payload keys (top_k, min_p, repeat_penalty,
+    dry_*, chat_template_kwargs) so they are never sent to cloud providers that
+    reject unknown fields.
+    """
+    if not url or _is_ollama_native_url(url):
+        return False
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.startswith("192.168.") or host.startswith("10.")
+# ─────────────────────────────────────────────────────────────────────────────
+
+
 def _is_ollama_native_url(url: str) -> bool:
     """Return True for native Ollama API URLs, including Ollama Cloud."""
     try:
@@ -1033,7 +1051,10 @@ async def llm_call_async(
     headers: Optional[Dict] = None,
     timeout: int = LLMConfig.STREAM_TIMEOUT,
     max_retries: int = LLMConfig.MAX_RETRIES,
-    prompt_type: Optional[str] = None
+    prompt_type: Optional[str] = None,
+    # Frank patch 1: llama.cpp-specific params (see stream_llm for full docs)
+    chat_template_kwargs: Optional[Dict] = None,
+    llamacpp_extra: Optional[Dict] = None,
 ) -> str:
     """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging."""
     provider = _detect_provider(url)
@@ -1087,6 +1108,12 @@ async def llm_call_async(
         if max_tokens and max_tokens > 0:
             tok_key = "max_completion_tokens" if _uses_max_completion_tokens(model) else "max_tokens"
             payload[tok_key] = max_tokens
+        # Frank patch 1: inject llama.cpp-specific params for local endpoints
+        if _is_llamacpp_url(url):
+            if llamacpp_extra:
+                payload.update(llamacpp_extra)
+            if chat_template_kwargs:
+                payload["chat_template_kwargs"] = chat_template_kwargs
 
     if _is_host_dead(target_url):
         raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")
@@ -1144,7 +1171,23 @@ async def llm_call_async(
 async def stream_llm(url: str, model: str, messages: List[Dict], temperature: float = LLMConfig.DEFAULT_TEMPERATURE,
                      max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None,
                      timeout: int = LLMConfig.STREAM_TIMEOUT, prompt_type: Optional[str] = None,
-                     tools: Optional[List[Dict]] = None):
+                     tools: Optional[List[Dict]] = None,
+                     # Frank patch 1: llama.cpp / Qwen3.6-specific params ──────────────────
+                     # chat_template_kwargs: forwarded as-is to llama-server when local.
+                     #   {"enable_thinking": False} suppresses Frank's <think> block on
+                     #   lightweight turns. Server must be started with:
+                     #     --jinja --reasoning-format deepseek
+                     #     --chat-template-kwargs '{"preserve_thinking":true}'
+                     # llamacpp_extra: additional llama.cpp sampler keys injected for local
+                     #   endpoints only. Common values:
+                     #     top_k=20, min_p=0.0,
+                     #     repeat_penalty=1.05  (NOT repetition_penalty — that's vLLM/HF)
+                     #     dry_multiplier=0.8, dry_base=1.75, dry_allowed_length=2,
+                     #     dry_penalty_last_n=-1
+                     chat_template_kwargs: Optional[Dict] = None,
+                     llamacpp_extra: Optional[Dict] = None,
+                     # ─────────────────────────────────────────────────────────────────────
+                     ):
     """Stream LLM responses with improved error handling.
 
     Yields SSE chunks:
@@ -1200,6 +1243,12 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             payload[tok_key] = max_tokens
         if tools:
             payload["tools"] = tools
+        # Frank patch 1: inject llama.cpp-specific params for local endpoints
+        if _is_llamacpp_url(url):
+            if llamacpp_extra:
+                payload.update(llamacpp_extra)
+            if chat_template_kwargs:
+                payload["chat_template_kwargs"] = chat_template_kwargs
         h = _provider_headers(provider, headers)
         if provider == "copilot":
             from src.copilot import apply_request_headers

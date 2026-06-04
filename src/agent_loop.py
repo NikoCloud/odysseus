@@ -37,6 +37,11 @@ from src.agent_tools import (
 
 logger = logging.getLogger(__name__)
 
+# Frank patch 3: load persona preamble from identity files instead of the
+# hardcoded upstream string. Falls back to the upstream generic preamble when
+# FRANK_IDENTITY_DIR is unset and ~/agent-q-memory/ doesn't exist.
+from src.frank_identity import AGENT_PREAMBLE as _FRANK_PREAMBLE  # noqa: E402
+
 
 def _load_mcp_disabled_map() -> Dict[str, set]:
     """Load per-server disabled tool sets from the database."""
@@ -58,11 +63,10 @@ def _load_mcp_disabled_map() -> Dict[str, set]:
 
 # System prompt that tells the LLM about available tools.
 # Always injected — the LLM decides whether to use them.
-_AGENT_PREAMBLE = """\
-You are an AI assistant with tool access. You can run shell commands, execute Python, search the web, \
-read/write files, create and edit documents, generate images, manage memories, and more. \
-To use a tool, write a fenced code block with the tool name as the language tag. \
-The block executes automatically and you see the output."""
+# Frank patch 3: this is now driven by frank_identity.AGENT_PREAMBLE so Frank's
+# identity files (identity.md, soul.md, user.md, methodology.md) define who the
+# agent is. The upstream generic preamble is used when no identity dir exists.
+_AGENT_PREAMBLE = _FRANK_PREAMBLE
 
 _AGENT_RULES = """\
 ## Rules
