@@ -2449,7 +2449,7 @@ function initializeEventListeners() {
     // checked because text-emojis isn't in UI_VIS_DEFAULT_OFF), so treat
     // an absent value as enabled — otherwise the toggle looked on at
     // startup but the effect only activated after the user flipped it.
-    applyTextEmojis(state['text-emojis'] !== false);
+    applyTextEmojis(state['text-emojis'] === true);
     // Hide thinking sections toggle (show-thinking: checked=show, unchecked=hide)
     document.body.classList.toggle('hide-thinking', state['show-thinking'] === false);
   }
