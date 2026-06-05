@@ -8,6 +8,10 @@ import logging
 from datetime import datetime
 from typing import Dict, Any, AsyncGenerator, List
 
+# ── FRANK INJECTION POINT (chat_hooks: Patch 10) ─────────────────────────────
+from src.frank_ext.chat_hooks import chat_mode_thinking_kwargs as _frank_chat_kwargs
+# ─────────────────────────────────────────────────────────────────────────────
+
 from fastapi import APIRouter, Request, HTTPException, Form, Query
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
@@ -888,6 +892,7 @@ def setup_chat_routes(
                         max_tokens=ctx.preset.max_tokens,
                         prompt_type=preset_id,
                         tools=None,
+                        chat_template_kwargs=_frank_chat_kwargs(),  # Patch 10 — frank_ext/chat_hooks.py
                     ):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:

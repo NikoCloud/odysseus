@@ -54,8 +54,14 @@ _response_cache = {}
 #   - require FAIL_THRESHOLD consecutive failures before cooling
 #   - shorter cooldown so recovery is quick
 #   - any success resets the failure counter immediately
-DEAD_HOST_COOLDOWN = 20.0
-_HOST_FAIL_THRESHOLD = 2
+# ── FRANK INJECTION POINT (llm_hooks: Patches 1, 4, 5) ──────────────────────
+from src.frank_ext.llm_hooks import (
+    DEAD_HOST_COOLDOWN, _HOST_FAIL_THRESHOLD,       # Patch 4: dead-host tuning
+    is_llamacpp_url_impl as _frank_llc_impl,        # Patch 1: llama.cpp detection
+    build_stream_timeout as _frank_build_timeout,   # Patch 4: connect timeout
+    sse_iter_with_keepalive as _frank_sse_iter,     # Patch 5: SSE keepalive
+)
+# ─────────────────────────────────────────────────────────────────────────────
 _dead_hosts: Dict[str, float] = {}
 _host_fails: Dict[str, int] = {}
 # Guards the two maps above. The synchronous llm_call() runs inside FastAPI's
@@ -159,22 +165,8 @@ ANTHROPIC_MODELS = [
 ]
 
 
-# ── Frank patch 1: llama.cpp detection ───────────────────────────────────────
-def _is_llamacpp_url(url: str) -> bool:
-    """Return True for local llama-server endpoints (non-Ollama local hosts).
-
-    Used to gate llama.cpp-specific payload keys (top_k, min_p, repeat_penalty,
-    dry_*, chat_template_kwargs) so they are never sent to cloud providers that
-    reject unknown fields.
-    """
-    if not url or _is_ollama_native_url(url):
-        return False
-    try:
-        host = (urlparse(url).hostname or "").lower()
-    except Exception:
-        return False
-    return host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.startswith("192.168.") or host.startswith("10.")
-# ─────────────────────────────────────────────────────────────────────────────
+def _is_llamacpp_url(url: str) -> bool:  # Patch 1 — logic in frank_ext/llm_hooks.py
+    return _frank_llc_impl(url, _is_ollama_native_url)
 
 
 def _is_ollama_native_url(url: str) -> bool:
@@ -1254,9 +1246,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             from src.copilot import apply_request_headers
             apply_request_headers(h, messages_copy)
 
-    # Short connect timeout: a reachable peer answers SYN in <100ms even on
-    # Tailscale. 3s is plenty; 30s let one dead upstream wedge the UI.
-    stream_timeout = httpx.Timeout(connect=3.0, read=float(timeout), write=30.0, pool=5.0)
+    stream_timeout = _frank_build_timeout(timeout)  # Patch 4 — frank_ext/llm_hooks.py
 
     if _is_host_dead(target_url):
         yield f'event: error\ndata: {json.dumps({"error": f"Upstream {_host_key(target_url)} unreachable (cooldown active)", "status": 503})}\n\n'
@@ -1454,7 +1444,9 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                 yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
                 return
 
-            async for line in r.aiter_lines():
+            yield ': keep-alive\n\n'  # immediate keepalive on connect (Patch 5)
+            # Patch 5: wrap iterator with keepalive heartbeats — frank_ext/llm_hooks.py
+            async for line in _frank_sse_iter(r.aiter_lines()):
                 if not line:
                     continue
 

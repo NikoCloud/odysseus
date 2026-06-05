@@ -37,10 +37,13 @@ from src.agent_tools import (
 
 logger = logging.getLogger(__name__)
 
-# Frank patch 3: load persona preamble from identity files instead of the
-# hardcoded upstream string. Falls back to the upstream generic preamble when
-# FRANK_IDENTITY_DIR is unset and ~/agent-q-memory/ doesn't exist.
-from src.frank_identity import AGENT_PREAMBLE as _FRANK_PREAMBLE  # noqa: E402
+# ── FRANK INJECTION POINT (agent_hooks: Patches 3, 8, 9) ────────────────────
+from src.frank_ext.agent_hooks import (
+    FRANK_PREAMBLE as _FRANK_PREAMBLE,   # Patch 3: dynamic persona preamble
+    compact_mode_prompt,                 # Patch 9: compact mode fix
+    apply_on_demand_schema,              # Patch 8: on-demand tool schema injection
+)
+# ─────────────────────────────────────────────────────────────────────────────
 
 
 def _load_mcp_disabled_map() -> Dict[str, set]:
@@ -406,13 +409,7 @@ def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool 
     included = tool_names - disabled
 
     if compact:
-        tool_list = ", ".join(sorted(included)) if included else "none"
-        parts = [
-            "You are an AI assistant with tool access.",
-            f"Available tools: {tool_list}.",
-            _API_AGENT_RULES,
-        ]
-        return "\n\n".join(parts)
+        return compact_mode_prompt(_AGENT_PREAMBLE, included)  # Patch 9 — frank_ext/agent_hooks.py
 
     parts = [_AGENT_PREAMBLE]
 
@@ -1026,8 +1023,9 @@ def _build_base_prompt(
             tool_names |= _ADMIN_TOOLS
         agent_prompt = _assemble_prompt(tool_names, disabled, compact=compact)
     else:
-        # Fallback: full prompt (RAG unavailable)
-        agent_prompt = AGENT_SYSTEM_PROMPT
+        # Fallback: full prompt (RAG unavailable).
+        # Patch 8 — on_demand = compact names only (schemas injected at call time)
+        _no_rag_compact = get_setting("tool_loading", "on_demand") == "on_demand"
         if not needs_admin:
             # At least strip the management section
             mgmt_tools = set(TOOL_SECTIONS.keys()) - set(ALWAYS_AVAILABLE) - {
@@ -1035,10 +1033,10 @@ def _build_base_prompt(
                 "chat_with_model", "ask_teacher", "list_models",
             }
             agent_prompt = _assemble_prompt(
-                set(TOOL_SECTIONS.keys()) - mgmt_tools, disabled, compact=compact
+                set(TOOL_SECTIONS.keys()) - mgmt_tools, disabled, compact=_no_rag_compact
             )
-        elif compact:
-            agent_prompt = _assemble_prompt(set(TOOL_SECTIONS.keys()), disabled, compact=True)
+        else:
+            agent_prompt = _assemble_prompt(set(TOOL_SECTIONS.keys()), disabled, compact=_no_rag_compact)
 
     # Inject the Level-0 skill index — one line per skill so the agent
     # knows what canonical procedures exist. Includes published skills
@@ -2389,6 +2387,10 @@ async def stream_agent_loop(
                 _effectful_used = True
 
             formatted = format_tool_result(desc, result)
+
+            # Patch 8 — frank_ext/agent_hooks.py
+            formatted = apply_on_demand_schema(formatted, block.tool_type, _section_text, TOOL_SECTIONS)
+
             tool_results.append(formatted)
             tool_result_texts.append(formatted)
 

@@ -94,3 +94,8 @@ class Session:
     def get(self, key: str, default=None):
         """Dict-like access for compatibility."""
         return getattr(self, key, default)
+
+
+# ── FRANK INJECTION POINT (context_hooks: Patch 7) ───────────────────────────
+from src.frank_ext.context_hooks import patch_session; patch_session(Session)  # noqa: E402, E501
+# ─────────────────────────────────────────────────────────────────────────────
