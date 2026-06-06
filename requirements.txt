@@ -43,3 +43,7 @@ qrcode[pil]
 croniter
 pytest
 pytest-asyncio
+# ACP (Agent Client Protocol) — outbound client for acp_call tool.
+# Lets Frank spawn external ACP agents (e.g. Claude Code via
+# @agentclientprotocol/claude-agent-acp) and exchange messages.
+agent-client-protocol

@@ -657,6 +657,7 @@ def setup_chat_routes(
                 "send_to_session",
                 "pipeline", "manage_session", "manage_memory", "list_models",
                 "generate_image", "ui_control",
+                "acp_call",  # FRANK ADD: no cross-silo calls during comparison
             }
             disabled_tools.update(_compare_strip)
             # In chat mode compare, disable ALL agent tools (no bash, python, file ops)
