@@ -281,6 +281,9 @@ Generate an image. Line 1 = description, line 2 = model name, line 3 = WxH (e.g.
 
     "chat_with_model": "- ```chat_with_model``` — Ask a DIFFERENT AI model and relay its answer. Line 1 = model name (or 'model@endpoint'), rest = your message. Use when the user says 'ask <model>', 'what does <model> think', or wants to compare/their answer from another model.",
     "ask_teacher": "- ```ask_teacher``` — Escalate a hard question to a more capable model. Line 1 = model name or 'auto', rest = the question. Use when stuck or need expert knowledge.",
+    # ── FRANK ADD: ACP inter-agent communication ──────────────────────────────
+    "acp_call": "- ```acp_call``` — Delegate a task to an external ACP agent in a different workspace (e.g. Mom / Claude Code for harness changes). Line 1 = agent command (e.g. `npx @agentclientprotocol/claude-agent-acp`), Line 2 = working directory, Line 3+ = message or payload. Use this when you need Mom to make harness modifications, build new tools, or do anything that requires access outside your workspace silo.",
+    # ─────────────────────────────────────────────────────────────────────────
     "list_models": "- ```list_models``` — Show all available AI models across all endpoints. Use when user asks what models are available.",
     "manage_session": "- ```manage_session``` — Rename, archive, delete, fork, switch, or `list` chats (the UI calls them 'chats'; 'session' is internal). Line 1 = action (list/switch/rename/archive/unarchive/delete/important/unimportant/truncate/fork), Line 2 = exact chat id from `list_sessions` (or `current` where supported). For delete/archive/truncate, always list first and reuse the exact id; never invent placeholder ids. `switch`/`open` returns a clickable anchor link the user can tap to open the chat — use for \"open my X chat\".",
     "manage_memory": "- ```manage_memory``` — Manage the user's persistent memory (facts, identity, preferences, context that persists across chats). Line 1 = action (list/add/edit/delete/search), rest = content. Use when user says 'remember this', states identity facts like 'my name is <name>' / 'call me <name>' / 'I live in <place>', or asks about stored memories.",
@@ -1031,6 +1034,7 @@ def _build_base_prompt(
             mgmt_tools = set(TOOL_SECTIONS.keys()) - set(ALWAYS_AVAILABLE) - {
                 "generate_image", "suggest_document",
                 "chat_with_model", "ask_teacher", "list_models",
+                "acp_call",  # FRANK ADD: keep inter-agent comms visible in non-admin fallback
             }
             agent_prompt = _assemble_prompt(
                 set(TOOL_SECTIONS.keys()) - mgmt_tools, disabled, compact=_no_rag_compact
