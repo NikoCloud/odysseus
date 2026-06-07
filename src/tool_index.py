@@ -48,6 +48,11 @@ ALWAYS_AVAILABLE = frozenset({
     "adopt_served_model",
     # Generic API loopback — the catch-all when no named tool fits.
     "app_api",
+    # ── FRANK ADD: ACP inter-agent communication ──────────────────────────────
+    # Always available so Frank can delegate to Mom (Claude Code) at any time
+    # without the query needing to semantically match "external agent".
+    "acp_call",
+    # ─────────────────────────────────────────────────────────────────────────
 })
 
 # Tools that the Personal Assistant always has access to during scheduled
