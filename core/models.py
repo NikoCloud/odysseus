@@ -129,3 +129,8 @@ class Session:
     def __getitem__(self, key: str):
         """Allow session['field'] syntax."""
         return getattr(self, key)
+
+
+# ── FRANK INJECTION POINT (context_hooks: Patch 7) ───────────────────────────
+from src.frank_ext.context_hooks import patch_session; patch_session(Session)  # noqa: E402, E501
+# ─────────────────────────────────────────────────────────────────────────────

@@ -385,3 +385,7 @@ class MemoryManager:
         # Sort by final score (descending) and return top matches
         relevant.sort(key=lambda x: x[0], reverse=True)
         return [mem for _, mem in relevant[:max_items]]
+
+
+# ── FRANK INJECTION POINT (memory_hooks) ──────────────────────────────────────
+from src.frank_ext.memory_hooks import patch_memory_manager; patch_memory_manager(MemoryManager)  # noqa: E402

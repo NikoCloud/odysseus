@@ -38,6 +38,14 @@ from src.agent_tools import (
 
 logger = logging.getLogger(__name__)
 
+# ── FRANK INJECTION POINT (agent_hooks: Patches 3, 8, 9) ────────────────────
+from src.frank_ext.agent_hooks import (
+    FRANK_PREAMBLE as _FRANK_PREAMBLE,   # Patch 3: dynamic persona preamble
+    compact_mode_prompt,                 # Patch 9: compact mode fix
+    apply_on_demand_schema,              # Patch 8: on-demand tool schema injection
+)
+# ─────────────────────────────────────────────────────────────────────────────
+
 
 def _load_mcp_disabled_map() -> Dict[str, set]:
     """Load per-server disabled tool sets from the database."""
@@ -59,11 +67,10 @@ def _load_mcp_disabled_map() -> Dict[str, set]:
 
 # System prompt that tells the LLM about available tools.
 # Always injected — the LLM decides whether to use them.
-_AGENT_PREAMBLE = """\
-You are an AI assistant with tool access. You can run shell commands, execute Python, search the web, \
-read/write files, create and edit documents, generate images, manage memories, and more. \
-To use a tool, write a fenced code block with the tool name as the language tag. \
-The block executes automatically and you see the output."""
+# Frank patch 3: this is now driven by frank_identity.AGENT_PREAMBLE so Frank's
+# identity files (identity.md, soul.md, user.md, methodology.md) define who the
+# agent is. The upstream generic preamble is used when no identity dir exists.
+_AGENT_PREAMBLE = _FRANK_PREAMBLE
 
 _AGENT_RULES = """\
 ## Rules
@@ -400,6 +407,9 @@ Generate an image. Line 1 = description, line 2 = model name, line 3 = WxH (e.g.
 
     "chat_with_model": "- ```chat_with_model``` — Ask a DIFFERENT AI model and relay its answer. Line 1 = model name (or 'model@endpoint'), rest = your message. Use when the user says 'ask <model>', 'what does <model> think', or wants to compare/their answer from another model.",
     "ask_teacher": "- ```ask_teacher``` — Escalate a hard question to a more capable model. Line 1 = model name or 'auto', rest = the question. Use when stuck or need expert knowledge.",
+    # ── FRANK ADD: ACP inter-agent communication ──────────────────────────────
+    "acp_call": "- ```acp_call``` — Delegate a task to an external ACP agent in a different workspace (e.g. Mom / Claude Code for harness changes). Line 1 = agent command (e.g. `npx @agentclientprotocol/claude-agent-acp`), Line 2 = working directory, Line 3+ = message or payload. Use this when you need Mom to make harness modifications, build new tools, or do anything that requires access outside your workspace silo.",
+    # ─────────────────────────────────────────────────────────────────────────
     "list_models": "- ```list_models``` — Show all available AI models across all endpoints. Use when user asks what models are available.",
     "manage_session": "- ```manage_session``` — Rename, archive, delete, fork, switch, or `list` chats (the UI calls them 'chats'; 'session' is internal). Line 1 = action (list/switch/rename/archive/unarchive/delete/important/unimportant/truncate/fork), Line 2 = exact chat id from `list_sessions` (or `current` where supported). For delete/archive/truncate, always list first and reuse the exact id; never invent placeholder ids. `switch`/`open` returns a clickable anchor link the user can tap to open the chat — use for \"open my X chat\".",
     "manage_memory": "- ```manage_memory``` — Manage the user's persistent memory (facts, identity, preferences, context that persists across chats). Line 1 = action (list/add/edit/delete/search), rest = content. Use when user says 'remember this', states identity facts like 'my name is <name>' / 'call me <name>' / 'I live in <place>', or asks about stored memories.",
@@ -532,14 +542,7 @@ def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool 
     included = tool_names - disabled
 
     if compact:
-        tool_list = ", ".join(sorted(included)) if included else "none"
-        parts = [
-            "You are an AI assistant with tool access.",
-            f"Available tools: {tool_list}.",
-            _API_AGENT_RULES,
-        ]
-        parts.extend(_domain_rules_for_tools(included))
-        return "\n\n".join(parts)
+        return compact_mode_prompt(_AGENT_PREAMBLE, included)  # Patch 9 — frank_ext/agent_hooks.py
 
     parts = [_AGENT_PREAMBLE]
 
@@ -1288,19 +1291,21 @@ def _build_base_prompt(
             tool_names |= _ADMIN_TOOLS
         agent_prompt = _assemble_prompt(tool_names, disabled, compact=compact)
     else:
-        # Fallback: full prompt (RAG unavailable)
-        agent_prompt = AGENT_SYSTEM_PROMPT
+        # Fallback: full prompt (RAG unavailable).
+        # Patch 8 — on_demand = compact names only (schemas injected at call time)
+        _no_rag_compact = get_setting("tool_loading", "on_demand") == "on_demand"
         if not needs_admin:
             # At least strip the management section
             mgmt_tools = set(TOOL_SECTIONS.keys()) - set(ALWAYS_AVAILABLE) - {
                 "generate_image", "suggest_document",
                 "chat_with_model", "ask_teacher", "list_models",
+                "acp_call",  # FRANK ADD: keep inter-agent comms visible in non-admin fallback
             }
             agent_prompt = _assemble_prompt(
-                set(TOOL_SECTIONS.keys()) - mgmt_tools, disabled, compact=compact
+                set(TOOL_SECTIONS.keys()) - mgmt_tools, disabled, compact=_no_rag_compact
             )
-        elif compact:
-            agent_prompt = _assemble_prompt(set(TOOL_SECTIONS.keys()), disabled, compact=True)
+        else:
+            agent_prompt = _assemble_prompt(set(TOOL_SECTIONS.keys()), disabled, compact=_no_rag_compact)
 
     # Inject the Level-0 skill index — one line per skill so the agent
     # knows what canonical procedures exist. Includes published skills
@@ -2876,6 +2881,10 @@ async def stream_agent_loop(
                 _effectful_used = True
 
             formatted = format_tool_result(desc, result)
+
+            # Patch 8 — frank_ext/agent_hooks.py
+            formatted = apply_on_demand_schema(formatted, block.tool_type, _section_text, TOOL_SECTIONS)
+
             tool_results.append(formatted)
             tool_result_texts.append(formatted)
 

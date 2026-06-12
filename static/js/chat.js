@@ -930,24 +930,12 @@ import { wireArrowUpRecall, getLastUserMessageFromChatHistory } from './composer
                 // catch handler shows a clean "switch model" message
                 // instead of leaving the spinner spinning forever.
                 if (status.error) console.warn('Model endpoint probe failed:', status.error);
-                let _countdown = 5;
-                spinner.updateMessage(`Endpoint offline — cancelling in ${_countdown}s`);
-                const _tick = setInterval(() => {
-                  _countdown--;
-                  if (!spinner || !spinner.element || (currentAbort && currentAbort.signal.aborted) || accumulated) {
-                    clearInterval(_tick);
-                    return;
-                  }
-                  if (_countdown > 0) {
-                    spinner.updateMessage(`Endpoint offline — cancelling in ${_countdown}s`);
-                  } else {
-                    clearInterval(_tick);
-                    if (currentAbort && !currentAbort.signal.aborted) {
-                      currentAbort._reason = 'offline';
-                      currentAbort.abort();
-                    }
-                  }
-                }, 1000);
+                // Frank patch: removed auto-abort. Local 27B models take
+                // 30s+ of prefill before the first token. The probe firing
+                // mid-prefill isn't evidence the endpoint is dead — it's
+                // evidence it's busy. Show the warning but let the user
+                // decide to cancel manually.
+                spinner.updateMessage('Endpoint slow — still waiting (cancel manually if needed)');
               }
             } catch (e) {
               if (e && e.name !== 'AbortError' && spinner && spinner.element && !accumulated) {
@@ -956,7 +944,7 @@ import { wireArrowUpRecall, getLastUserMessageFromChatHistory } from './composer
             } finally {
               processingProbeAbort = null;
             }
-          }, 10000);
+          }, 45000);
         }
       }
       

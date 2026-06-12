@@ -8,6 +8,10 @@ import logging
 from datetime import datetime
 from typing import Dict, Any, AsyncGenerator, List
 
+# ── FRANK INJECTION POINT (chat_hooks: Patch 10) ─────────────────────────────
+from src.frank_ext.chat_hooks import chat_mode_thinking_kwargs as _frank_chat_kwargs
+# ─────────────────────────────────────────────────────────────────────────────
+
 from fastapi import APIRouter, Request, HTTPException, Form, Query
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
@@ -758,6 +762,7 @@ def setup_chat_routes(
                 "send_to_session",
                 "pipeline", "manage_session", "manage_memory", "list_models",
                 "generate_image", "ui_control",
+                "acp_call",  # FRANK ADD: no cross-silo calls during comparison
             }
             disabled_tools.update(_compare_strip)
             # In chat mode compare, disable ALL agent tools (no bash, python, file ops)
@@ -1035,6 +1040,7 @@ def setup_chat_routes(
                         prompt_type=preset_id,
                         tools=None,
                         session_id=session,
+                        chat_template_kwargs=_frank_chat_kwargs(),  # Patch 10 — frank_ext/chat_hooks.py
                     ):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:

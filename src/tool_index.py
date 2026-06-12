@@ -42,6 +42,11 @@ ALWAYS_AVAILABLE = frozenset({
     "ask_user",
     # Write back to the active plan (tick steps done / revise) during execution.
     "update_plan",
+    # ── FRANK ADD: ACP inter-agent communication ──────────────────────────────
+    # Always available so Frank can delegate to Mom (Claude Code) at any time
+    # without the query needing to semantically match "external agent".
+    "acp_call",
+    # ─────────────────────────────────────────────────────────────────────────
 })
 
 # Tools that the Personal Assistant always has access to during scheduled
@@ -84,6 +89,8 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "suggest_document": "Suggest changes to the active document with explanations. For code review, proofreading, feedback requests.",
     "generate_image": "Generate an AI image from a text prompt. Specify model, size, and quality. Art, illustrations, photos.",
     "chat_with_model": "Send a message to a different AI model. Compare responses, get specialized help, delegate tasks.",
+    # ── FRANK ADD: ACP inter-agent communication ──────────────────────────────
+    "acp_call": "Send a message to an external ACP agent living in a different workspace/silo and get its response. Use to delegate tasks that cannot be done inside this workspace — e.g. harness changes, builds, or anything requiring Mom (Claude Code) who operates outside the Odysseus harness.",
     "ask_teacher": "Ask a more capable model for help with a difficult problem. Escalate complex tasks.",
     "pipeline": "Run a multi-step AI pipeline with multiple models. Chain tasks together in sequence.",
     "list_models": "List all available AI models and their endpoints.",

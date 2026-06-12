@@ -156,10 +156,15 @@ def lmstudio_supports_vision(url: str, model: str) -> Optional[bool]:
     return None
 
 
+# ── FRANK INJECTION POINT (vision_hooks: Patch 6) ────────────────────────────
+from src.frank_ext.vision_hooks import llamacpp_supports_vision  # noqa: E402
+# ─────────────────────────────────────────────────────────────────────────────
+
+
 def model_supports_vision(model_name: str, endpoint_url: str = "") -> bool:
     """Whether a model accepts images, using the endpoint's reported
-    capability when available (LM Studio) and falling back to name-based
-    detection otherwise."""
+    capability when available (LM Studio / llama.cpp) and falling back to
+    name-based detection otherwise."""
     if endpoint_url:
         try:
             advertised = lmstudio_supports_vision(endpoint_url, model_name or "")
@@ -167,6 +172,13 @@ def model_supports_vision(model_name: str, endpoint_url: str = "") -> bool:
             advertised = None
         if advertised is not None:
             return advertised
+        # Patch 6 — frank_ext/vision_hooks.py
+        try:
+            llamacpp_adv = llamacpp_supports_vision(endpoint_url)
+        except Exception:
+            llamacpp_adv = None
+        if llamacpp_adv is not None:
+            return llamacpp_adv
     return is_vision_model(model_name)
 
 

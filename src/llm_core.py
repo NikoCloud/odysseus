@@ -55,8 +55,14 @@ _response_cache = {}
 #   - require FAIL_THRESHOLD consecutive failures before cooling
 #   - shorter cooldown so recovery is quick
 #   - any success resets the failure counter immediately
-DEAD_HOST_COOLDOWN = 20.0
-_HOST_FAIL_THRESHOLD = 2
+# ── FRANK INJECTION POINT (llm_hooks: Patches 1, 4, 5) ──────────────────────
+from src.frank_ext.llm_hooks import (
+    DEAD_HOST_COOLDOWN, _HOST_FAIL_THRESHOLD,       # Patch 4: dead-host tuning
+    is_llamacpp_url_impl as _frank_llc_impl,        # Patch 1: llama.cpp detection
+    build_stream_timeout as _frank_build_timeout,   # Patch 4: connect timeout
+    sse_iter_with_keepalive as _frank_sse_iter,     # Patch 5: SSE keepalive
+)
+# ─────────────────────────────────────────────────────────────────────────────
 _dead_hosts: Dict[str, float] = {}
 _host_fails: Dict[str, int] = {}
 # Guards the two maps above. The synchronous llm_call() runs inside FastAPI's
@@ -258,6 +264,10 @@ ANTHROPIC_MODELS = [
     "claude-sonnet-4-20250514", "claude-sonnet-4", "claude-sonnet-4-5-20250929", "claude-sonnet-4-5",
     "claude-haiku-4-20250514", "claude-haiku-4", "claude-haiku-3-5-20241022", "claude-haiku-3-5",
 ]
+
+
+def _is_llamacpp_url(url: str) -> bool:  # Patch 1 — logic in frank_ext/llm_hooks.py
+    return _frank_llc_impl(url, _is_ollama_native_url)
 
 
 def _is_ollama_native_url(url: str) -> bool:
@@ -1342,6 +1352,9 @@ async def llm_call_async(
     max_retries: int = LLMConfig.MAX_RETRIES,
     prompt_type: Optional[str] = None,
     session_id: Optional[str] = None,
+    # Frank patch 1: llama.cpp-specific params (see stream_llm for full docs)
+    chat_template_kwargs: Optional[Dict] = None,
+    llamacpp_extra: Optional[Dict] = None,
 ) -> str:
     """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging."""
     provider = _detect_provider(url)
@@ -1442,6 +1455,12 @@ async def llm_call_async(
         if _is_ollama_openai_compat_url(url) and _supports_thinking(model):
             payload["think"] = False
         _apply_local_cache_affinity(payload, url, session_id)
+        # Frank patch 1: inject llama.cpp-specific params for local endpoints
+        if _is_llamacpp_url(url):
+            if llamacpp_extra:
+                payload.update(llamacpp_extra)
+            if chat_template_kwargs:
+                payload["chat_template_kwargs"] = chat_template_kwargs
 
     if _is_host_dead(target_url):
         raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")
@@ -1499,7 +1518,23 @@ async def llm_call_async(
 async def stream_llm(url: str, model: str, messages: List[Dict], temperature: float = LLMConfig.DEFAULT_TEMPERATURE,
                      max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None,
                      timeout: int = LLMConfig.STREAM_TIMEOUT, prompt_type: Optional[str] = None,
-                     tools: Optional[List[Dict]] = None, session_id: Optional[str] = None):
+                     tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
+                     # Frank patch 1: llama.cpp / Qwen3.6-specific params ──────────────────
+                     # chat_template_kwargs: forwarded as-is to llama-server when local.
+                     #   {"enable_thinking": False} suppresses Frank's <think> block on
+                     #   lightweight turns. Server must be started with:
+                     #     --jinja --reasoning-format deepseek
+                     #     --chat-template-kwargs '{"preserve_thinking":true}'
+                     # llamacpp_extra: additional llama.cpp sampler keys injected for local
+                     #   endpoints only. Common values:
+                     #     top_k=20, min_p=0.0,
+                     #     repeat_penalty=1.05  (NOT repetition_penalty — that's vLLM/HF)
+                     #     dry_multiplier=0.8, dry_base=1.75, dry_allowed_length=2,
+                     #     dry_penalty_last_n=-1
+                     chat_template_kwargs: Optional[Dict] = None,
+                     llamacpp_extra: Optional[Dict] = None,
+                     # ─────────────────────────────────────────────────────────────────────
+                     ):
     """Stream LLM responses with improved error handling.
 
     Yields SSE chunks:
@@ -1565,14 +1600,18 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
         if _is_ollama_openai_compat_url(url) and _supports_thinking(model):
             payload["think"] = False
         _apply_local_cache_affinity(payload, url, session_id)
+        # Frank patch 1: inject llama.cpp-specific params for local endpoints
+        if _is_llamacpp_url(url):
+            if llamacpp_extra:
+                payload.update(llamacpp_extra)
+            if chat_template_kwargs:
+                payload["chat_template_kwargs"] = chat_template_kwargs
         h = _provider_headers(provider, headers)
         if provider == "copilot":
             from src.copilot import apply_request_headers
             apply_request_headers(h, messages_copy)
 
-    # Short connect timeout: a reachable peer answers SYN in <100ms even on
-    # Tailscale. 3s is plenty; 30s let one dead upstream wedge the UI.
-    stream_timeout = httpx.Timeout(connect=3.0, read=float(timeout), write=30.0, pool=5.0)
+    stream_timeout = _frank_build_timeout(timeout)  # Patch 4 — frank_ext/llm_hooks.py
 
     if _is_host_dead(target_url):
         yield f'event: error\ndata: {json.dumps({"error": f"Upstream {_host_key(target_url)} unreachable (cooldown active)", "status": 503})}\n\n'
@@ -1858,7 +1897,9 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                 yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
                 return
 
-            async for line in r.aiter_lines():
+            yield ': keep-alive\n\n'  # immediate keepalive on connect (Patch 5)
+            # Patch 5: wrap iterator with keepalive heartbeats — frank_ext/llm_hooks.py
+            async for line in _frank_sse_iter(r.aiter_lines()):
                 if not line:
                     continue
 

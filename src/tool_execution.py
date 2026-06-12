@@ -748,6 +748,13 @@ async def _execute_tool_block_impl(
         query = content.split("\n")[0].strip()
         desc = f"search_chats: {query[:80]}"
         result = await do_search_chats(query, owner=owner)
+    # ── FRANK ADD: ACP inter-agent communication ─────────────────────────────
+    elif tool == "acp_call":
+        from services.acp.client import do_acp_call
+        first_line = content.split("\n")[0].strip()[:60]
+        desc = f"acp_call → {first_line}"
+        result = await do_acp_call(content)
+    # ─────────────────────────────────────────────────────────────────────────
     elif tool in ("chat_with_model", "create_session", "list_sessions",
                   "send_to_session", "pipeline",
                   "manage_session", "manage_memory", "list_models",

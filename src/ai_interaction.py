@@ -1844,3 +1844,7 @@ async def dispatch_ai_tool(
         result = {"error": f"Unknown AI interaction tool: {tool}"}
 
     return desc, result
+
+
+# ── FRANK INJECTION POINT (memory_hooks) ──────────────────────────────────────
+from src.frank_ext.memory_hooks import patch_manage_memory; patch_manage_memory()  # noqa: E402

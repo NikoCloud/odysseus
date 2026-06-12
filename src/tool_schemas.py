@@ -276,6 +276,37 @@ FUNCTION_TOOL_SCHEMAS = [
             }
         }
     },
+    # ── FRANK ADD: ACP inter-agent communication ─────────────────────────────
+    {
+        "type": "function",
+        "function": {
+            "name": "acp_call",
+            "description": (
+                "Send a message to an external ACP (Agent Communication Protocol) agent "
+                "in a different workspace/silo and get its response. Use when the task "
+                "cannot be done inside Odysseus — e.g. harness changes that require Mom "
+                "(Claude Code, running outside this workspace)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "agent_cmd": {
+                        "type": "string",
+                        "description": "Shell command to launch the ACP agent (e.g. 'npx @agentclientprotocol/claude-agent-acp')"
+                    },
+                    "cwd": {
+                        "type": "string",
+                        "description": "Working directory for the agent session (e.g. the repo root the agent should operate in)"
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "The prompt or payload to send to the agent"
+                    }
+                },
+                "required": ["agent_cmd", "cwd", "message"]
+            }
+        }
+    },
     {
         "type": "function",
         "function": {
@@ -1294,6 +1325,13 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
         content = args.get("content", "")
     elif tool_type == "search_chats":
         content = args.get("query", "")
+    # ── FRANK ADD: ACP ───────────────────────────────────────────────────────
+    elif tool_type == "acp_call":
+        content = (
+            args.get("agent_cmd", "") + "\n"
+            + args.get("cwd", ".") + "\n"
+            + args.get("message", "")
+        )
     elif tool_type == "chat_with_model":
         content = args.get("model", "") + "\n" + args.get("message", "")
     elif tool_type == "create_session":
