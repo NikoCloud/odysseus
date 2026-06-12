@@ -4,8 +4,14 @@ All Odysseus customizations for the Frank deployment live on the `frank` branch.
 This file tracks every change so they remain reviewable and easy to rebase when
 upstream advances.
 
-**Upstream is currently 98 commits ahead of this branch** (as of 2026-06-05).
-Do not merge until patches are refactored into `src/frank_ext/` (see §Plugin Plan).
+**Rebased onto `upstream/dev` 9d7a3d6 on 2026-06-11** (294 commits absorbed).
+Upstream relicensed MIT → **AGPLv3**; this branch is AGPL-derived from here on
+(accepted knowingly — fine for personal use, fork can never go back to MIT).
+Rebase strategy: the frank branch is kept **squashed to one deployment-layer
+commit** plus follow-up fixes; pre-rebase 9-commit history preserved on
+`frank-pre-agpl-rebase`. On each future rebase: squash, rebase, re-resolve
+the injection lines, and re-check every hook that *overrides* an upstream
+method against upstream's current implementation (see Patch 7 for why).
 
 ---
 
@@ -234,6 +240,14 @@ if d["metadata"].get("thinking"):
 referencing prior reasoning without a specific test. Verify before the next upstream
 merge.
 
+**Rebase hazard (bit us 2026-06-11):** this hook *replaces*
+`Session.get_context_messages` wholesale, so upstream changes to the original
+method are silently lost. Upstream added slash-message exclusion
+(`metadata.source == "slash"` filtered from LLM context); the hook now
+mirrors it. On every rebase, diff upstream's `get_context_messages` and
+re-sync the hook (`tests/test_session_context_excludes_slash.py` catches the
+known case).
+
 **Plugin target:** `src/frank_ext/context_hooks.py` (patch the Session class)
 
 ---
@@ -333,6 +347,11 @@ Consider opening a PR against `upstream/dev`.
 
 **Plugin target:** None needed — this should be upstreamed, not patched.
 
+**RETIRED 2026-06-11:** upstream shipped the identical fix themselves (#2203,
+"catch HTTPStatusError so 403/404 URLs degrade gracefully instead of 500").
+The patch was dropped during the upstream/dev rebase; upstream's version is in
+`services/search/content.py`. Exactly the outcome the PR note predicted.
+
 ---
 
 ## Patch 13 — launch-windows.ps1: Tailscale bind host
@@ -377,6 +396,24 @@ GPU transcription and drop the local CPU model.
 **Plugin target:** Frontend HTML — not part of `frank_ext/`. Re-check the card
 survives upstream `index.html` changes on rebase; if upstream re-adds its own
 STT card, drop this one.
+
+---
+
+## Patch 15 — static/index.html: un-hide TTS settings card (2026-06-11)
+
+**Problem:** The TTS card was hidden (`hidden style="display:none"`) when the
+user opted out of read-aloud. The Orpheus-3B TTS service planned for the
+CachyOS rig (GPU0 free VRAM, OpenAI-compatible `/v1/audio/speech`) needs the
+card visible so the provider can be pointed at that endpoint.
+
+**Change:** Removed the `hidden`/`display:none` attributes from the TTS
+`admin-card` in `static/index.html`. `initTtsSettings()` in settings.js was
+already wired (the card was kept in DOM precisely so it wouldn't throw).
+`tts_provider` stays `"disabled"` in settings until the Orpheus endpoint
+exists — un-hiding changes nothing functionally until a provider is chosen.
+
+**Plugin target:** Frontend HTML — same caveat as Patch 14: re-check on
+upstream index.html changes during rebase.
 
 ---
 
