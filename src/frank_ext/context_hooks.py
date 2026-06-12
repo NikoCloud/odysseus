@@ -34,9 +34,16 @@ def patch_session(Session) -> None:
         Session: The Session class from core/models.py.
     """
     def get_context_messages(self):
-        """Get messages in format for LLM API with thinking blocks re-injected."""
+        """Get messages in format for LLM API with thinking blocks re-injected.
+
+        Mirrors upstream's slash-message exclusion (messages tagged
+        metadata.source == "slash" never reach the model) — keep in sync with
+        the original get_context_messages in core/models.py on every rebase.
+        """
         result = []
         for msg in self.history:
+            if (msg.metadata or {}).get("source") == "slash":
+                continue
             d = msg.to_dict()
             if (
                 d.get("role") == "assistant"
